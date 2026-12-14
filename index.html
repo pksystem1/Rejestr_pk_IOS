@@ -654,6 +654,13 @@ main{scroll-padding-bottom:96px}
 @media (orientation:landscape) and (max-height:640px){
   .hclock{font-size:20px}
 }
+.plsum{margin:14px 0 4px;padding:12px 14px;border-radius:14px;background:var(--brandtint);color:var(--brand-deep);font-size:18px;font-weight:700;line-height:1.35}
+.plsum b{font-size:22px}
+.plsum small{display:block;font-size:13px;font-weight:600;opacity:.8;margin-top:2px}
+.xbox{border:2px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:12px}
+.xbox.hi{border-color:var(--sh1)}
+.xbox-t{font-size:17px;font-weight:800}
+.xbox-s{margin:2px 0 0}
 </style>
 </head>
 <body>
@@ -1972,11 +1979,11 @@ window.PKQR=function(text){var QRCode=req("index"),L=req("QRErrorCorrectLevel");
    KONFIGURACJA – PIN, zmiany, operacje, powody pauz, pracownicy
    ================================================================== */
 const PIN = "1975";
-const VERSION = "pilot 2.6";
+const VERSION = "pilot 2.8";
 /* Godzin nie widać na ekranie. Służą tylko do oznaczania wpisów „do weryfikacji”. */
 const SHIFTS = [
-  {id:1, name:"Zmiana 1", from:"06:00", to:"14:00"},
-  {id:2, name:"Zmiana 2", from:"12:00", to:"20:00"}
+  {id:1, name:"Zmiana 1", from:"05:50", to:"16:00"},
+  {id:2, name:"Zmiana 2", from:"11:50", to:"20:00"}
 ];
 /* qty: "req" = ilość wymagana, "opt" = opcjonalna, "none" = bez ilości */
 const OPS = [
@@ -2002,7 +2009,7 @@ const DEFAULT_WORKERS = ["Tomasz Z.","Kamil N.","Monika Z-K.","Daria C.","Domini
   "Karolina C.","Ania D.","Rafał Kr.","Rafał P.","Ola U.","Tomasz H.","Kinga K.","Grzegorz Ł."];
 const OLD_DEFAULT_WORKERS = ["Rafał","Grzegorz","Kamil","Aleksandra","Daria","Monika","Tomek","Kazimierz"];
 const IDLE_S = 30;       /* powrót do wyboru zmiany po bezczynności (s) */
-const MGR_IDLE_S = 180;  /* automatyczna blokada panelu kierownika (s) */
+const MGR_IDLE_S = 45;   /* automatyczna blokada panelu kierownika (s) */
 /* Microsoft 365 – identyfikatory z Microsoft Entra (można też wpisać w Ustawieniach) */
 const MS_CLIENT_ID = "";  /* Identyfikator aplikacji (klienta) */
 const MS_TENANT_ID = "";  /* Identyfikator katalogu (dzierżawy) */
@@ -2079,8 +2086,14 @@ function qtyRule(ops){
   if(!r.length||r.every(x=>x==="none"))return "none";
   return r.indexOf("req")>=0?"req":"opt";
 }
-const unitShort=u=>u==="kpl"?"kpl":"szt";
-const qtyText=e=>e.qty==null?"–":fq(e.qty)+" "+unitShort(e.unit);
+const unitShort=u=>u==="kpl"?"kpl":u==="plyty"?"płyty":"szt";
+const PLATE_UNITS=[{id:"szt",name:"Sztuki"},{id:"plyty",name:"Płyty"}];
+const ALL_UNITS=QTY_UNITS.concat([{id:"plyty",name:"Płyty"}]);
+const isPlateOp=ops=>Array.isArray(ops)&&ops.length===1&&ops[0]==="szypulkowanie";
+const plForm=(n,one,few,many)=>n!==Math.floor(n)?few:n===1?one:(n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14))?few:many;
+const unitWord=(u,n)=>u==="plyty"?plForm(n,"płyta","płyty","płyt"):u==="kpl"?"kpl":u==="szt"?"szt.":"";
+const uName=(u,n)=>u==="plyty"?unitWord(u,n):unitShort(u);
+const qtyText=e=>e.qty==null?"–":fq(e.qty)+" "+uName(e.unit,e.qty)+(e.persons>1&&e.qtyTotal!=null?" ("+fq(e.qtyTotal)+" w "+e.persons+" os.)":"");
 function parseQty(v){
   const s=String(v==null?"":v).replace(/\s+/g,"").replace(",",".");
   if(s==="")return null;
@@ -2124,12 +2137,14 @@ cfg.ms=Object.assign({skipHidden:true,link:"",sheet:"",colC:MS_DEFAULT.colC,colP
 let entries=store.get("pk_entries",[]);
 let active=store.get("pk_active",[]);
 let lastExport=store.get("pk_lastExport",0);
+let lastNew=store.get("pk_lastNew",0);
+const newEntries=()=>entries.filter(e=>(e.savedAt||0)>lastNew);
 function migrate(list){
   let ch=false;
   list.forEach(e=>{
     if(!Array.isArray(e.ops)){e.ops=[e.op||"inna"];delete e.op;ch=true}
     const s=opsSort(e.ops);if(s.join()!==e.ops.join()){e.ops=s.length?s:["inna"];ch=true}
-    if(e.unit!=="szt"&&e.unit!=="kpl"){const u=e.qty!=null?"szt":null;if(e.unit!==u){e.unit=u;ch=true}}
+    if(e.unit!=="szt"&&e.unit!=="kpl"&&e.unit!=="plyty"){const u=e.qty!=null?"szt":null;if(e.unit!==u){e.unit=u;ch=true}}
     if(e.mgrStop==null){e.mgrStop=false;ch=true}
     if(!Array.isArray(e.pauses)){e.pauses=[];ch=true}
   });
@@ -2164,6 +2179,7 @@ onMedia("(prefers-color-scheme: dark)",()=>applyTheme());
 
 /* ---------- nawigacja ---------- */
 function setTab(t){
+  if(t!=="mgr"&&unlocked){unlocked=false;if(dlg.open)dlg.close()}  /* każde wyjście z panelu kierownika = PIN przy następnym wejściu */
   tab=t;
   $$(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t));
   $$(".bar button").forEach(b=>{if(b.dataset.tab===t)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
@@ -2344,42 +2360,64 @@ function resumeJob(id){
 }
 function openStop(id,byMgr,after){
   const t=active.find(x=>x.id===id);if(!t)return;
-  const at=vnow(),late=at>t.shiftEnd,work=workOf(t,at),rule=qtyRule(t.ops);
+  const at=vnow(),late=at>t.shiftEnd,work=workOf(t,at),rule=qtyRule(t.ops),plate=isPlateOp(t.ops);
   let unit=null;
+  const plUpd=()=>{
+    const box=$("#plsum",dlg);if(!box)return;
+    const tot=parseQty($("#q",dlg).value),n=parseInt($("#pp",dlg).value,10);
+    if(tot==null||isNaN(tot)||!(n>=1)){box.hidden=true;return}
+    const per=r2(tot/n),uw=x=>unit?" "+unitWord(unit,x):"";
+    const vb=x=>x===Math.floor(x)&&plForm(x,"a","b","c")==="b"?"trafią":"trafi";
+    box.innerHTML=n>1?fq(tot)+uw(tot)+" w "+n+" "+plForm(n,"osobę","osoby","osób")+" = <b>"+fq(per)+uw(per)+" na osobę</b><small>Do Twojego raportu "+vb(per)+" "+fq(per)+uw(per)+"</small>"
+      :"Do Twojego raportu "+vb(tot)+" <b>"+fq(tot)+uw(tot)+"</b>";
+    box.hidden=false;
+  };
   openDlg('<div class="dlg-body dcols"><div class="dc1"><h2>Zakończ zlecenie</h2><p class="sum">'+esc(t.worker)+' · '+esc(t.client)+' · '+esc(t.project)+'<br>'+esc(opsLabel(t.ops,t.opText))+'</p>'
     +'<div class="big-dur">'+fmtDur(work)+'</div>'
     +(late?'<div class="flag">Koniec zmiany minął – wpis zostanie oznaczony do weryfikacji kierownika.</div>':'')
     +(byMgr?'<div class="flag">Zlecenie zatrzymuje kierownik – wpis dostanie takie oznaczenie.</div>':'')+'</div><div class="dc2">'
-    +(rule!=="none"?'<div class="lbl">Co zostało zrobione?'+(rule==="opt"?' (opcjonalnie)':'')+'</div><div class="units">'+QTY_UNITS.map(u=>'<button class="qu" data-qu="'+u.id+'" aria-pressed="false">'+u.name+'</button>').join("")+'</div>'
-      +'<label for="q">Ilość</label><div class="qty-row"><button class="stepb" data-step="-1" aria-label="Mniej o 0,5">−</button><input class="in qin" id="q" inputmode="decimal" autocomplete="off" placeholder="0"><button class="stepb" data-step="1" aria-label="Więcej o 0,5">+</button></div>':'')
+    +(rule!=="none"?'<div class="lbl">Co zostało zrobione?'+(rule==="opt"?' (opcjonalnie)':'')+'</div><div class="units">'+(plate?PLATE_UNITS:QTY_UNITS).map(u=>'<button class="qu" data-qu="'+u.id+'" aria-pressed="false">'+u.name+'</button>').join("")+'</div>'
+      +'<label for="q">'+(plate?'Ilość (razem)':'Ilość')+'</label><div class="qty-row"><button class="stepb" data-step="-1" aria-label="Mniej o 0,5">−</button><input class="in qin" id="q" inputmode="decimal" autocomplete="off" placeholder="0"><button class="stepb" data-step="1" aria-label="Więcej o 0,5">+</button></div>'
+      +(plate?'<label for="pp">W ile osób</label><div class="qty-row"><button class="stepb" data-pstep="-1" aria-label="Mniej osób">−</button><input class="in qin" id="pp" inputmode="numeric" autocomplete="off" value="1"><button class="stepb" data-pstep="1" aria-label="Więcej osób">+</button></div>'
+        +'<div class="plsum" id="plsum" aria-live="polite" hidden></div>':''):'')
     +'<label for="nt">Uwagi (opcjonalnie)</label><textarea class="in" id="nt" rows="2" maxlength="200"></textarea>'
     +'<div class="hint warn" id="qh" aria-live="polite"></div>'
     +'<div class="row2"><button class="btn ghost" data-close>Wróć</button><button class="btn go" id="sv">Zapisz</button></div></div></div>',
   e=>{
     const b=e.target.closest("button");if(!b)return;
-    if(b.dataset.qu){unit=b.dataset.qu;$$(".qu",dlg).forEach(x=>x.setAttribute("aria-pressed",x===b));$("#qh").textContent="";return}
+    if(b.dataset.qu){unit=b.dataset.qu;$$(".qu",dlg).forEach(x=>x.setAttribute("aria-pressed",x===b));$("#qh",dlg).textContent="";plUpd();return}
     if(b.dataset.step){
-      const q=$("#q");let cur=parseQty(q.value);if(cur==null||isNaN(cur))cur=0;
-      q.value=qtyStr(Math.max(0,r2(cur+(+b.dataset.step)*QTY_STEP)));$("#qh").textContent="";return;
+      const q=$("#q",dlg);let cur=parseQty(q.value);if(cur==null||isNaN(cur))cur=0;
+      q.value=qtyStr(Math.max(0,r2(cur+(+b.dataset.step)*QTY_STEP)));$("#qh",dlg).textContent="";plUpd();return;
+    }
+    if(b.dataset.pstep){
+      const p=$("#pp",dlg);let n=parseInt(p.value,10);if(!(n>=1))n=1;
+      p.value=String(Math.min(50,Math.max(1,n+(+b.dataset.pstep))));$("#qh",dlg).textContent="";plUpd();return;
     }
     if(b.id!=="sv")return;
     let qty=null;
     if(rule!=="none"){
-      qty=parseQty($("#q").value);
-      if(qty!==null&&isNaN(qty)){$("#qh").textContent="Ilość: liczba 0 lub większa, np. 12 albo 2,5.";return}
-      if(qty===null&&rule==="req"){$("#qh").textContent="Wpisz ilość.";return}
-      if(qty!==null&&!unit){$("#qh").textContent="Wybierz: Sztuki albo Komplety.";return}
+      qty=parseQty($("#q",dlg).value);
+      if(qty!==null&&isNaN(qty)){$("#qh",dlg).textContent="Ilość: liczba 0 lub większa, np. 12 albo 2,5.";return}
+      if(qty===null&&rule==="req"){$("#qh",dlg).textContent="Wpisz ilość.";return}
+      if(qty!==null&&!unit){$("#qh",dlg).textContent=plate?"Wybierz: Sztuki albo Płyty.":"Wybierz: Sztuki albo Komplety.";return}
+    }
+    let persons=null,qtyTotal=null;
+    if(plate&&qty!==null){
+      persons=parseInt($("#pp",dlg).value,10);
+      if(!(persons>=1&&persons<=50)||String(persons)!==String($("#pp",dlg).value).trim()){$("#qh",dlg).textContent="W ile osób: liczba od 1 do 50.";return}
+      qtyTotal=qty;qty=r2(qty/persons);
     }
     const pauses=t.pauses.slice();
     if(t.open)pauses.push({reason:t.open.reason,text:t.open.text||"",ms:Math.max(0,at-t.open.from)});
     entries.push({id:t.id,device:deviceName(),worker:t.worker,shift:t.shift,client:t.client,project:t.project,ops:t.ops.slice(),opText:t.opText,
-      start:t.start,end:at,pauses,qty,unit:qty==null?null:unit,note:clean($("#nt").value),
+      start:t.start,end:at,pauses,qty,unit:qty==null?null:unit,qtyTotal,persons,note:clean($("#nt",dlg).value),
       review:late,reviewReason:late?"Po końcu zmiany":"",edited:!!t.editedByMgr,mgrStop:!!byMgr,savedAt:Date.now()});
     active=active.filter(x=>x.id!==t.id);
     saveEntries();saveActive();dlg.close();updateBadge();
-    toast("Zapisano: "+t.worker+" · "+fmtDur(work)+(qty!=null?" · "+fq(qty)+" "+unitShort(unit):""));
+    toast("Zapisano: "+t.worker+" · "+fmtDur(work)+(qty!=null?" · "+fq(qty)+" "+uName(unit,qty):""));
     after();
-  });
+  },()=>{if(plate)["q","pp"].forEach(i=>{const el=$("#"+i,dlg);if(el)el.addEventListener("input",()=>{$("#qh",dlg).textContent="";plUpd()})})});
 }
 
 /* ---------- zegary ---------- */
@@ -2434,10 +2472,10 @@ function renderMgr(){
       +'<label for="pin" style="text-align:center">PIN</label><input class="in" id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"><div class="hint warn" id="pinErr"></div><button class="btn brand wide" id="pinOk">Odblokuj</button></div></div>';
     return;
   }
-  const unsynced=entries.filter(e=>(e.savedAt||0)>lastExport).length;
+  const unsynced=newEntries().length;
   let h='<div class="mgr-top"><div class="seg" role="tablist">'+MTABS.map(t=>'<button role="tab" data-seg="'+t[0]+'" aria-selected="'+(mgrTab===t[0])+'">'+t[1]+(t[0]==="active"&&active.length?'<b class="cnt">'+active.length+'</b>':'')+'</button>').join("")+'</div>'
     +'<button class="icon-btn lockbtn" id="lockBtn" aria-label="Zablokuj panel kierownika" title="Zablokuj">'+ICON_LOCK_S+'</button></div>';
-  if(unsynced>0&&mgrTab!=="data")h+='<div class="banner"><span>Od ostatniego eksportu: '+unsynced+' '+plWpis(unsynced)+'.</span><button class="btn small brand" data-seg="data">Przejdź do eksportu</button></div>';
+  if(unsynced>0&&mgrTab!=="data")h+='<div class="banner"><span>Nowe wpisy od poprzedniego eksportu: '+unsynced+' '+plWpis(unsynced)+'.</span><button class="btn small brand" data-seg="data">Przejdź do eksportu</button></div>';
   if(!storageOk)h+='<div class="banner">Pamięć przeglądarki jest niedostępna – wpisy nie zostaną zapisane. Wyłącz tryb prywatny.</div>';
   if(cfg.ms.needLogin&&msConfigured())h+='<div class="banner"><span>Microsoft 365: wymagane ponowne logowanie – lista projektów nie jest aktualizowana.</span><button class="btn small brand" data-ms="login">Zaloguj</button></div>';
   if(!cfg.plist.length&&mgrTab!=="settings")h+='<div class="banner"><span>Brak listy klientów i projektów – pracownicy nie mogą zacząć pracy.</span><button class="btn small brand" data-seg="settings">Wczytaj listę</button></div>';
@@ -2514,7 +2552,8 @@ function openEditor(id){
     +'<div id="e_otw" '+(ops.indexOf("inna")>=0?'':'hidden')+'><label for="e_ot">Opis operacji „Inna” (maks. 2 słowa)</label><input class="in" id="e_ot" maxlength="30" value="'+esc(v.opText)+'"></div>'
     +'<div class="two"><div><label for="e_st">Start</label><input class="in" id="e_st" type="datetime-local" value="'+toInput(v.start)+'"></div><div><label for="e_en">Stop</label><input class="in" id="e_en" type="datetime-local" value="'+toInput(v.end)+'"></div></div>'
     +'<div class="two"><div><label for="e_q">Ilość</label><input class="in" id="e_q" inputmode="decimal" value="'+(v.qty==null?'':qtyStr(v.qty))+'"></div>'
-    +'<div><label for="e_u">Jednostka</label><select class="in" id="e_u"><option value="">–</option>'+QTY_UNITS.map(u=>'<option value="'+u.id+'"'+(v.unit===u.id?' selected':'')+'>'+u.name+'</option>').join("")+'</select></div></div>'
+    +'<div><label for="e_u">Jednostka</label><select class="in" id="e_u"><option value="">–</option>'+ALL_UNITS.map(u=>'<option value="'+u.id+'"'+(v.unit===u.id?' selected':'')+'>'+u.name+'</option>').join("")+'</select></div></div>'
+    +(e&&e.persons>1&&e.qtyTotal!=null?'<p class="muted" style="margin-top:8px">Wpis grupowy: '+fq(e.qtyTotal)+' '+uName(e.unit,e.qtyTotal)+' w '+e.persons+' os. Ilość powyżej to część tej osoby.</p>':'')
     +'<label for="e_n">Uwagi</label><textarea class="in" id="e_n" rows="2" maxlength="200">'+esc(v.note)+'</textarea>'
     +(v.pauses&&v.pauses.length?'<p class="muted" style="margin-top:10px">Pauzy (bez edycji): '+esc(v.pauses.map(p=>rlabel(p)+" "+fmtDur(p.ms)).join("; "))+'</p>':'')
     +(e&&e.review?'<label class="chk"><input type="checkbox" id="e_v" checked> Wpis zweryfikowany ('+esc(e.reviewReason)+')</label>':'')
@@ -2535,10 +2574,11 @@ function openEditor(id){
     if(qty!==null&&isNaN(qty))return err("Ilość: liczba 0 lub większa, np. 12 albo 2,5.");
     if(rule==="none"){qty=null;unit=null}
     if(rule==="req"&&qty===null)return err("Wpisz ilość.");
-    if(qty!==null&&!unit)return err("Wybierz jednostkę: sztuki albo komplety.");
+    if(qty!==null&&!unit)return err("Wybierz jednostkę.");
     if(qty===null)unit=null;
     const rec=e||{id:uid(),device:deviceName(),pauses:[],review:false,reviewReason:"",mgrStop:false,savedAt:Date.now()};
     Object.assign(rec,{worker:g("e_w"),shift:+g("e_s"),client:c,project:p,ops:opsSort(ops),opText:ops.indexOf("inna")>=0?ot:"",start:st,end:en,qty,unit,note:clean(g("e_n")),edited:true});
+    if(isPlateOp(rec.ops)&&qty!=null&&rec.persons>=1)rec.qtyTotal=r2(qty*rec.persons);else{rec.qtyTotal=null;rec.persons=null}
     const chk=$("#e_v");if(e&&chk&&chk.checked){rec.review=false;rec.reviewReason=""}
     if(!e)entries.push(rec);else rec.savedAt=Date.now();
     saveEntries();dlg.close();renderMgr();toast(e?"Zapisano zmiany":"Dodano wpis");
@@ -2577,7 +2617,7 @@ function mgrAnalysis(){
   let h='<div class="filters">'+rangeChips()+'</div>';
   if(!R.length)return h+'<div class="panel empty"><b>Brak danych w tym okresie</b>Zakończone zlecenia pojawią się tu jako wykresy.</div>';
   const work=sumWork(R),pz=R.reduce((s,e)=>s+entryPause(e),0),rev=R.filter(e=>e.review).length;
-  const kp=[[fnum(hrs(work))+" h","Czas pracy"],[fq(sumQty(R,"szt")),"Sztuki"],[fq(sumQty(R,"kpl")),"Komplety"],[String(R.length),"Wpisy"],[fnum(hrs(pz))+" h","Pauzy ("+Math.round(pz/Math.max(1,work+pz)*100)+"% czasu)"],[String(rev),"Do weryfikacji"]];
+  const kp=[[fnum(hrs(work))+" h","Czas pracy"],[fq(sumQty(R,"szt")),"Sztuki"],[fq(sumQty(R,"kpl")),"Komplety"]].concat(sumQty(R,"plyty")>0?[[fq(sumQty(R,"plyty")),"Płyty"]]:[]).concat([[String(R.length),"Wpisy"],[fnum(hrs(pz))+" h","Pauzy ("+Math.round(pz/Math.max(1,work+pz)*100)+"% czasu)"],[String(rev),"Do weryfikacji"]]);
   h+='<div class="kpis">'+kp.map(k=>'<div class="kpi"><b>'+k[0]+'</b><span>'+k[1]+'</span></div>').join("")+'</div>';
 
   const grp={};R.forEach(e=>{const k=opsKey(e.ops);(grp[k]=grp[k]||{ops:opsSort(e.ops),ms:0,list:[]}).ms+=entryWork(e);grp[k].list.push(e)});
@@ -2596,9 +2636,10 @@ function mgrAnalysis(){
 
   let rate="";
   keys.forEach(k=>{
-    QTY_UNITS.forEach(u=>{
+    ALL_UNITS.forEach(u=>{
       const rows=ws.map(w=>{const v=rateOf(grp[k].list.filter(e=>e.worker===w),u.id);return v==null?null:{label:w,val:v,color:opsColor(grp[k].ops)}}).filter(Boolean).sort((a,b)=>b.val-a.val);
-      if(rows.length)rate+='<div class="rg-h"><i style="background:'+opsColor(grp[k].ops)+'"></i>'+esc(opsName(grp[k].ops))+' – '+u.id+'/h</div>'+hbars(rows,u.id+"/h",1);
+      const ul=unitShort(u.id)+"/h";
+      if(rows.length)rate+='<div class="rg-h"><i style="background:'+opsColor(grp[k].ops)+'"></i>'+esc(opsName(grp[k].ops))+' – '+ul+'</div>'+hbars(rows,ul,1);
     });
   });
   if(!rate)rate='<p class="muted">Brak wpisów z ilością.</p>';
@@ -2607,12 +2648,13 @@ function mgrAnalysis(){
   const PR=R.filter(e=>e.client+" · "+e.project===anProj);
   const pw=Array.from(new Set(PR.map(e=>e.worker))).map(w=>{
     const L=PR.filter(e=>e.worker===w);
-    return {w,ms:sumWork(L),szt:sumQty(L,"szt"),kpl:sumQty(L,"kpl"),sh:rateOf(L,"szt"),kh:rateOf(L,"kpl"),ops:Array.from(new Set(L.map(e=>opsName(e.ops)))).join(", ")};
-  }).sort((a,b)=>(b.sh||0)-(a.sh||0)||(b.kh||0)-(a.kh||0)||b.ms-a.ms);
+    return {w,ms:sumWork(L),szt:sumQty(L,"szt"),kpl:sumQty(L,"kpl"),sh:rateOf(L,"szt"),kh:rateOf(L,"kpl"),pl:sumQty(L,"plyty"),ph:rateOf(L,"plyty"),ops:Array.from(new Set(L.map(e=>opsName(e.ops)))).join(", ")};
+  }).sort((a,b)=>(b.sh||0)-(a.sh||0)||(b.kh||0)-(a.kh||0)||(b.ph||0)-(a.ph||0)||b.ms-a.ms);
+  const hasPl=PR.some(e=>e.unit==="plyty"&&e.qty!=null);
   const projPanel='<div class="panel"><h3>Pracownicy w projekcie</h3><p class="sub2">Kto ile pracował przy projekcie i z jaką wydajnością. Najwydajniejsi na górze.</p>'
     +'<label for="anProj" style="margin-top:0">Projekt</label><select class="in" id="anProj">'+projs.map(p=>'<option'+(p[0]===anProj?' selected':'')+'>'+esc(p[0])+'</option>').join("")+'</select>'
-    +'<div class="tw sm" style="margin-top:12px"><table class="ptable"><thead><tr><th>Pracownik</th><th class="n">Czas pracy</th><th class="n">Sztuki</th><th class="n">szt/h</th><th class="n">Komplety</th><th class="n">kpl/h</th><th>Operacje</th></tr></thead><tbody>'
-    +pw.map(x=>'<tr><td>'+esc(x.w)+'</td><td class="n">'+fmtDur(x.ms)+'</td><td class="n">'+(x.szt?fq(x.szt):'–')+'</td><td class="n">'+(x.sh==null?'–':fnum(x.sh,1))+'</td><td class="n">'+(x.kpl?fq(x.kpl):'–')+'</td><td class="n">'+(x.kh==null?'–':fnum(x.kh,2))+'</td><td>'+esc(x.ops)+'</td></tr>').join("")
+    +'<div class="tw sm" style="margin-top:12px"><table class="ptable"><thead><tr><th>Pracownik</th><th class="n">Czas pracy</th><th class="n">Sztuki</th><th class="n">szt/h</th><th class="n">Komplety</th><th class="n">kpl/h</th>'+(hasPl?'<th class="n">Płyty</th><th class="n">płyty/h</th>':'')+'<th>Operacje</th></tr></thead><tbody>'
+    +pw.map(x=>'<tr><td>'+esc(x.w)+'</td><td class="n">'+fmtDur(x.ms)+'</td><td class="n">'+(x.szt?fq(x.szt):'–')+'</td><td class="n">'+(x.sh==null?'–':fnum(x.sh,1))+'</td><td class="n">'+(x.kpl?fq(x.kpl):'–')+'</td><td class="n">'+(x.kh==null?'–':fnum(x.kh,2))+'</td>'+(hasPl?'<td class="n">'+(x.pl?fq(x.pl):'–')+'</td><td class="n">'+(x.ph==null?'–':fnum(x.ph,2))+'</td>':'')+'<td>'+esc(x.ops)+'</td></tr>').join("")
     +'</tbody></table></div></div>';
 
   const pr={};R.forEach(e=>e.pauses.forEach(p=>{pr[p.reason]=(pr[p.reason]||0)+p.ms}));
@@ -2624,7 +2666,7 @@ function mgrAnalysis(){
     +cpanel("Czas wg operacji","Godziny pracy bez pauz. Kilka operacji naraz to osobna pozycja.",hbars(byOp,"h"))
     +cpanel("Czas wg projektu","Osiem największych",hbars(byProj,"h"))
     +cpanel("Czas wg pracownika","Podział na operacje",stackedBars(byWorker,legend))
-    +cpanel("Wydajność","Ilość na godzinę pracy, osobno sztuki i komplety (wpisy od 1 minuty)",rate)
+    +cpanel("Wydajność","Ilość na godzinę pracy, osobno sztuki, komplety i płyty (wpisy od 1 minuty)",rate)
     +cpanel("Pauzy wg powodów","Minuty łącznie – tu widać straty",hbars(byPause,"min",0))
     +cpanel("Czas wg dnia","Godziny pracy zarejestrowane danego dnia",dayColumns(days))
     +'</div>';
@@ -2634,14 +2676,15 @@ function mgrAnalysis(){
 const UNITS={s:{ms:1000,dec:0,tag:"s",name:"sekundy",label:"Sekundy",st:0},min:{ms:6e4,dec:2,tag:"min",name:"minuty",label:"Minuty",st:4},h:{ms:36e5,dec:3,tag:"h",name:"godziny",label:"Godziny",st:5}};
 const unit=()=>UNITS[cfg.timeUnit]||UNITS.s;
 const tconv=ms=>{const f=Math.pow(10,unit().dec);return Math.round(ms/unit().ms*f)/f};
-const headers=()=>["ID wpisu","Urządzenie","Data","Zmiana","Pracownik","Klient","Projekt","Operacja","Opis operacji","Start","Stop","Czas pracy ["+unit().tag+"]","Czas pauz ["+unit().tag+"]","Pauzy (powód, "+unit().name+")","Ilość","Jednostka","szt/h","kpl/h","Uwagi","Do weryfikacji","Powód weryfikacji","Edytowane przez kierownika","Zatrzymane przez kierownika"];
-const WIDTHS=[16,16,12,10,14,18,16,26,14,20,20,12,12,34,9,10,9,9,28,12,18,14,14];
+const headers=()=>["ID wpisu","Urządzenie","Data","Zmiana","Pracownik","Klient","Projekt","Operacja","Opis operacji","Start","Stop","Czas pracy ["+unit().tag+"]","Czas pauz ["+unit().tag+"]","Pauzy (powód, "+unit().name+")","Ilość","Jednostka","szt/h","kpl/h","Uwagi","Do weryfikacji","Powód weryfikacji","Edytowane przez kierownika","Zatrzymane przez kierownika","Ilość łącznie","Liczba osób"];
+const WIDTHS=[16,16,12,10,14,18,16,26,14,20,20,12,12,34,9,10,9,9,28,12,18,14,14,12,10];
 const XLSX_MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const deviceName=()=>clean(cfg.deviceName)||"Hala";
 const slug=s=>String(s).replace(/ł/g,"l").replace(/Ł/g,"L").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,30)||"urzadzenie";
 const stamp=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+"_"+pad(d.getHours())+pad(d.getMinutes())};
 const fileName=ext=>"PKSYSTEM_"+slug(deviceName())+"_"+stamp()+"."+ext;
-const sorted=()=>entries.slice().sort((a,b)=>a.start-b.start);
+const sortedOf=list=>list.slice().sort((a,b)=>a.start-b.start);
+const sorted=()=>sortedOf(entries);
 function entryRecord(e){
   const day=new Date(e.start);day.setHours(0,0,0,0);
   const pz=e.pauses.map(p=>rlabel(p)+" ("+String(tconv(p.ms)).replace(".",",")+" "+unit().tag+")").join("; ");
@@ -2652,7 +2695,8 @@ function entryRecord(e){
     {k:"n",v:tconv(w),st:unit().st},{k:"n",v:tconv(entryPause(e)),st:unit().st},S(pz),
     e.qty==null?{k:"e"}:{k:"n",v:e.qty,st:0},S(e.qty==null?"":unitShort(e.unit)),
     rate!=null&&e.unit==="szt"?{k:"n",v:rate,st:4}:{k:"e"},rate!=null&&e.unit==="kpl"?{k:"n",v:rate,st:4}:{k:"e"},
-    S(e.note||""),S(e.review?"TAK":"NIE"),S(e.reviewReason||""),S(e.edited?"TAK":"NIE"),S(e.mgrStop?"TAK":"NIE")];
+    S(e.note||""),S(e.review?"TAK":"NIE"),S(e.reviewReason||""),S(e.edited?"TAK":"NIE"),S(e.mgrStop?"TAK":"NIE"),
+    e.qtyTotal!=null?{k:"n",v:e.qtyTotal,st:0}:{k:"e"},e.persons!=null?{k:"n",v:e.persons,st:0}:{k:"e"}];
 }
 function csvCell(c){
   if(c.k==="e")return "";
@@ -2662,14 +2706,14 @@ function csvCell(c){
   else s=c.s;
   return /[";\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
 }
-function buildCsv(){
+function buildCsv(list){
   const head=headers().map(h=>csvCell({k:"s",v:h}));
-  return "﻿"+[head].concat(sorted().map(e=>entryRecord(e).map(csvCell))).map(r=>r.join(";")).join("\r\n")+"\r\n";
+  return "﻿"+[head].concat(sortedOf(list||entries).map(e=>entryRecord(e).map(csvCell))).map(r=>r.join(";")).join("\r\n")+"\r\n";
 }
 const colL=i=>{let s="";i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
 const xesc=s=>String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-async function buildXlsx(){
-  const rows=sorted().map(entryRecord),H=headers(),NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+async function buildXlsx(list){
+  const rows=sortedOf(list||entries).map(entryRecord),H=headers(),NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
   let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet '+NS+'><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'
     +WIDTHS.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join("")+'</cols><sheetData>';
   x+='<row r="1">'+H.map((h,i)=>'<c r="'+colL(i)+'1" s="1" t="inlineStr"><is><t>'+xesc(h)+'</t></is></c>').join("")+'</row>';
@@ -2811,18 +2855,34 @@ function sendAsText(){
     r=>markExported(r==="shared"?"Dane wysłane":"Dane skopiowane"));
 }
 function markExported(msg){lastExport=Date.now();store.set("pk_lastExport",lastExport);toast(msg);renderMgr()}
-let prep=null,prepToken=0;
+function markExportedNew(msg,cut){lastNew=cut;store.set("pk_lastNew",lastNew);markExported(msg)}
+let prep=null,prepNew=null,prepToken=0;
 async function prepareFile(){
-  const tok=++prepToken;prep=null;
+  const tok=++prepToken;prep=null;prepNew=null;
   if(!entries.length)return;
   try{
+    const cut=Date.now(),list=newEntries();
     const blob=await buildXlsx();if(tok!==prepToken)return;
     prep={file:new File([blob],fileName("xlsx"),{type:XLSX_MIME})};
     const b=$("#sendBtn"),d=$("#dlX");if(b)b.disabled=false;if(d)d.disabled=false;
+    if(list.length){
+      const nb=await buildXlsx(list);if(tok!==prepToken)return;
+      prepNew={file:new File([nb],fileName("xlsx").replace(/\.xlsx$/,"_nowe.xlsx"),{type:XLSX_MIME}),n:list.length,cut};
+      const b2=$("#sendNew"),d2=$("#dlXNew");if(b2)b2.disabled=false;if(d2)d2.disabled=false;
+    }
   }catch(err){toast("Nie udało się przygotować pliku Excel – użyj CSV")}
 }
-function doSend(){
+function doSend(kind){
   if(NO_FILE_SAVE){if(entries.length)sendAsText();else toast("Brak wpisów do wysłania");return}
+  if(kind==="new"){
+    if(!prepNew)return;
+    const p=prepNew;
+    shareFile(p.file,"PKSYSTEM – nowe wpisy: "+deviceName(),"Nowe wpisy z aplikacji PKSYSTEM, urządzenie: "+deviceName()+", wpisów: "+p.n+".").then(r=>{
+      if(r==="shared")markExportedNew("Nowe wpisy wysłane",p.cut);
+      else if(r==="downloaded")markExportedNew("Plik z nowymi wpisami zapisany w pamięci urządzenia (Pobrane)",p.cut);
+    });
+    return;
+  }
   if(!prep||!entries.length)return;
   const f=prep.file,n=entries.length;
   shareFile(f,"PKSYSTEM – dane: "+deviceName(),"Dane z aplikacji PKSYSTEM, urządzenie: "+deviceName()+", wpisów: "+n+".").then(r=>{
@@ -2834,6 +2894,7 @@ function doSend(){
 function doExport(kind){
   if(!entries.length){toast("Brak wpisów do eksportu");return}
   if(NO_FILE_SAVE){sendAsText();return}
+  if(kind==="xlsx-new"){if(!prepNew)return;saveBlob(prepNew.file,prepNew.file.name);markExportedNew("Nowe wpisy zapisane w pamięci urządzenia",prepNew.cut);return}
   if(kind==="xlsx"){if(!prep)return;saveBlob(prep.file,prep.file.name);markExported("Plik Excel zapisany w pamięci urządzenia")}
   else{saveBlob(new Blob([buildCsv()],{type:"text/csv;charset=utf-8"}),fileName("csv"));markExported("Plik CSV zapisany w pamięci urządzenia")}
 }
@@ -2858,11 +2919,13 @@ function rowToEntry(h,r){
     if(!isNaN(ms))pauses.push({reason:lab[0],text:lab.slice(1).join(" – "),ms});
   });
   let qty=null,u=null;
-  if(h.indexOf("Ilość")>=0){const q=col("Ilość");if(q!==""&&!isNaN(num(q))){qty=r2(num(q));u=String(col("Jednostka")).trim().toLowerCase()==="kpl"?"kpl":"szt"}}
+  if(h.indexOf("Ilość")>=0){const q=col("Ilość");if(q!==""&&!isNaN(num(q))){qty=r2(num(q));const ju=String(col("Jednostka")).trim().toLowerCase();u=ju==="kpl"?"kpl":(ju.indexOf("pł")===0||ju.indexOf("pl")===0)?"plyty":"szt"}}
   else if(h.indexOf("Sztuki")>=0){const q=col("Sztuki");if(q!==""&&!isNaN(num(q))){qty=r2(num(q));u="szt"}}
+  const qt=col("Ilość łącznie"),pn=col("Liczba osób");
   const sh=/(\d)/.exec(String(col("Zmiana"))),yes=n=>String(col(n)).toUpperCase()==="TAK";
   return {id:String(col("ID wpisu")||("imp-"+st+"-"+worker)),device:clean(unq(col("Urządzenie"))),worker,shift:sh?+sh[1]:1,client:clean(unq(col("Klient"))),project:clean(unq(col("Projekt"))),
-    ops,opText:clean(unq(col("Opis operacji"))),start:st,end:en,pauses,qty,unit:u,note:clean(unq(col("Uwagi"))),
+    ops,opText:clean(unq(col("Opis operacji"))),start:st,end:en,pauses,qty,unit:u,
+    qtyTotal:qty!=null&&qt!==""&&!isNaN(num(qt))?r2(num(qt)):null,persons:qty!=null&&pn!==""&&!isNaN(num(pn))?Math.round(num(pn)):null,note:clean(unq(col("Uwagi"))),
     review:yes("Do weryfikacji"),reviewReason:clean(col("Powód weryfikacji")),edited:yes("Edytowane przez kierownika"),mgrStop:yes("Zatrzymane przez kierownika"),savedAt:0};
 }
 function mergeRows(rows,st){
@@ -2905,10 +2968,17 @@ function openPaste(kind){
 function mgrData(){
   const unsynced=entries.filter(e=>(e.savedAt||0)>lastExport).length;
   return '<div class="setgrid">'
-   +'<div class="panel"><h3>Wyślij dane</h3><p class="sub2">'+(NO_FILE_SAVE?'Wszystkie wpisy z tego urządzenia ('+entries.length+') jako tekst – do wysłania mailem albo skopiowania. Na komputerze wklejasz go w Dane → Wklej dane z tekstu.':'Plik Excel ze wszystkimi wpisami z tego urządzenia ('+entries.length+'). Otworzy się okno udostępniania – wybierz WhatsApp, e-mail albo inną aplikację.')+'</p>'
+   +(NO_FILE_SAVE?'<div class="panel"><h3>Wyślij dane</h3><p class="sub2">'+(NO_FILE_SAVE?'Wszystkie wpisy z tego urządzenia ('+entries.length+') jako tekst – do wysłania mailem albo skopiowania. Na komputerze wklejasz go w Dane → Wklej dane z tekstu.':'Plik Excel ze wszystkimi wpisami z tego urządzenia ('+entries.length+'). Otworzy się okno udostępniania – wybierz WhatsApp, e-mail albo inną aplikację.')+'</p>'
    +'<button class="btn go wide2" id="sendBtn" data-send="1"'+(NO_FILE_SAVE?'':' disabled')+'>Wyślij dane</button>'
    +(NO_FILE_SAVE?'':'<div class="fileline"><button class="btn ghost small" id="dlX" data-export="xlsx" disabled>Zapisz Excel na urządzeniu</button><button class="btn ghost small" data-export="csv">Zapisz CSV</button></div>')
-   +'<p class="muted">'+(lastExport?'Ostatnie wysłanie lub zapis: '+fmtDate(lastExport)+' '+fmtHM(lastExport)+'. Od tego czasu: '+unsynced+' '+plWpis(unsynced)+'.':'Z tego urządzenia nie wysłano jeszcze danych.')+' Wysyłaj dane po każdej zmianie – wyczyszczenie danych przeglądarki albo usunięcie ikony kasuje wpisy.</p></div>'
+   +'<p class="muted">'+(lastExport?'Ostatnie wysłanie lub zapis: '+fmtDate(lastExport)+' '+fmtHM(lastExport)+'. Od tego czasu: '+unsynced+' '+plWpis(unsynced)+'.':'Z tego urządzenia nie wysłano jeszcze danych.')+' Wysyłaj dane po każdej zmianie – wyczyszczenie danych przeglądarki albo usunięcie ikony kasuje wpisy.</p></div>':(()=>{const nn=newEntries().length,since=lastNew?fmtDate(lastNew)+' '+fmtHM(lastNew):'';
+      return '<div class="panel"><h3>Zapisz i wyślij dane</h3><p class="sub2">Co tydzień zapisuj <b>wpisy od poprzedniego eksportu</b> i wklejaj je do Excela pod poprzednimi. Pełny zapis to kopia zapasowa.</p>'
+      +'<div class="xbox hi"><div class="xbox-t">Wpisy od poprzedniego eksportu</div><div class="muted xbox-s">'
+      +(nn?nn+' '+plWpis(nn)+' · '+(since?'od '+since:'pierwszy eksport – wszystkie wpisy'):'Brak nowych wpisów'+(since?' od '+since:''))+'</div>'
+      +'<div class="fileline"><button class="btn go" id="dlXNew" data-export="xlsx-new" disabled>Zapisz Excel</button><button class="btn brand" id="sendNew" data-send="new" disabled>Wyślij</button></div></div>'
+      +'<div class="xbox"><div class="xbox-t">Wszystkie wpisy</div><div class="muted xbox-s">'+entries.length+' '+plWpis(entries.length)+' · kopia zapasowa</div>'
+      +'<div class="fileline"><button class="btn ghost" id="dlX" data-export="xlsx" disabled>Zapisz Excel</button><button class="btn ghost" id="sendBtn" data-send="1" disabled>Wyślij</button><button class="btn ghost small" data-export="csv">Zapisz CSV</button></div></div>'
+      +'<p class="muted">Wyczyszczenie danych przeglądarki albo usunięcie ikony kasuje wpisy – zapisuj je regularnie.</p></div>'})())
    +'<div class="panel"><h3>Jednostka czasu w eksporcie</h3><p class="sub2">Dotyczy kolumn: czas pracy, czas pauz i pauzy (powód). Kolumny szt/h i kpl/h są zawsze na godzinę.</p><div class="filters">'+Object.keys(UNITS).map(k=>'<button class="chip" data-unit="'+k+'" aria-pressed="'+(unit()===UNITS[k])+'">'+UNITS[k].label+'</button>').join("")+'</div></div>'
    +'<div class="panel"><h3>Import i scalanie</h3><p class="sub2">Wczytaj pliki z innych urządzeń (Excel lub CSV, można kilka naraz). Wpisy, które już tu są, zostaną pominięte.</p>'
    +'<div class="fileline"><input type="file" id="impFile"'+FILE_ACCEPT(".csv,.xlsx")+' multiple hidden><button class="btn ghost" data-pick="impFile">Wybierz pliki</button><button class="btn ghost" data-paste="data">Wklej dane z tekstu</button></div></div>'
@@ -3300,7 +3370,7 @@ mgrEl.addEventListener("click",e=>{
   if(d.upd==="check"){checkUpdate();return}
   if(d.upd==="force"){forceUpdate();return}
   if(d.unit){cfg.timeUnit=d.unit;saveCfg();renderMgr();toast("Jednostka czasu w eksporcie: "+UNITS[d.unit].name);return}
-  if(d.send){doSend();return}
+  if(d.send){doSend(d.send);return}
   if(d.export){doExport(d.export);return}
   if(d.pick){$("#"+d.pick).click();return}
   if(d.paste){openPaste(d.paste);return}
